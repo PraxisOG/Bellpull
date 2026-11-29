@@ -35,7 +35,7 @@ internal fun VoiceGlyph(active: Boolean = false) {
 internal fun VoicePanel(voice: VoiceSession?, config: VoiceConfiguration, startError: String?,
     onSave: (VoiceConfiguration) -> Unit, onStart: (VoiceMode) -> Unit, onDismiss: () -> Unit,
     onReturnToChat: () -> Unit = onDismiss, speechLab: SpeechLab? = null, outputLab: VoiceOutputLab? = null,
-    profileDefaults: VoiceConfiguration = config, routeChooser: (@Composable () -> Unit)? = null) {
+    profileDefaults: VoiceConfiguration = config, routeChooser: (@Composable () -> Unit)? = null, connection: ServerConnection? = null) {
     var editing by remember { mutableStateOf(!config.transcribeViaServer && config.recognition == VoiceRecognition.PRIVATE_SERVER && config.endpoint.isBlank()) }
     var mode by remember { mutableStateOf(VoiceMode.CALL) }
     BellpullDialog(onDismissRequest = onDismiss) {
@@ -44,7 +44,7 @@ internal fun VoicePanel(voice: VoiceSession?, config: VoiceConfiguration, startE
                 Text("Voice conversation", style = MaterialTheme.typography.titleLarge)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!editing && voice == null) routeChooser?.invoke()
-                    if (editing) VoiceSettingsEditor(profileDefaults, voice == null, { onSave(it); editing = false }, speechLab)
+                    if (editing) key(connection?.profile?.id) { VoiceSettingsEditor(profileDefaults, voice == null, { onSave(it); editing = false }, speechLab, connection) }
                     else if (voice == null) {
                         val startProblem = config.startProblem {
                             if (speechLab == null) "Choose and download a model in Settings → Voice input → Experimental first."
@@ -137,13 +137,14 @@ internal fun VoicePanel(voice: VoiceSession?, config: VoiceConfiguration, startE
 }
 @Composable
 internal fun VoiceSettingsEditor(initial: VoiceConfiguration, enabled: Boolean, onSave: (VoiceConfiguration) -> Unit,
-    speechLab: SpeechLab? = null) {
+    speechLab: SpeechLab? = null, connection: ServerConnection? = null) {
     val editable = enabled && speechLab?.busy != true
     var endpoint by remember { mutableStateOf(initial.endpoint) }; var key by remember { mutableStateOf(initial.key) }
     var model by remember { mutableStateOf(initial.model) }
     var pause by remember { mutableIntStateOf(initial.pauseMs) }; var concise by remember { mutableStateOf(initial.concise) }
     var error by remember { mutableStateOf<String?>(null) }
     var transcribeViaServer by remember { mutableStateOf(initial.transcribeViaServer) }
+    var hostInput by remember(initial.hostInput) { mutableStateOf(initial.hostInput) }
     var allowLocalFallback by remember { mutableStateOf(initial.allowLocalTranscriptionFallback) }
     var instruction by remember(initial.voiceInstruction) { mutableStateOf(initial.voiceInstruction) }
     var recognition by remember { mutableStateOf(initial.recognition) }
@@ -151,6 +152,7 @@ internal fun VoiceSettingsEditor(initial: VoiceConfiguration, enabled: Boolean, 
     PreferenceSwitch("Transcribe on server", "Send captured audio over the existing Bellpull profile connection. Server failures are reported without starting local recognition by default.",
         transcribeViaServer, editable) { transcribeViaServer = it }
     if (transcribeViaServer) {
+        HostSpeechPicker(connection, "stt", hostInput, editable) { hostInput = it }
         PreferenceSwitch("Allow local transcription fallback", "If the server fails, try an installed recognizer on this phone. This can increase CPU use and delay cancellation. Off by default.",
             allowLocalFallback, editable) { allowLocalFallback = it }
     }
@@ -183,7 +185,7 @@ internal fun VoiceSettingsEditor(initial: VoiceConfiguration, enabled: Boolean, 
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(enabled = editable, onClick = { runCatching {
         onSave(initial.copy(endpoint = endpoint, key = key, model = model, pauseMs = pause, concise = concise, voiceInstruction = instruction, recognition = recognition,
-            transcribeViaServer = transcribeViaServer, allowLocalTranscriptionFallback = allowLocalFallback))
+            transcribeViaServer = transcribeViaServer, hostInput = hostInput, allowLocalTranscriptionFallback = allowLocalFallback))
         if (!transcribeViaServer && recognition == VoiceRecognition.PRIVATE_SERVER) speechLab?.unload()
     }.onFailure { error = it.message ?: "Could not save voice settings." } }) { Text("Save voice settings") }
 }

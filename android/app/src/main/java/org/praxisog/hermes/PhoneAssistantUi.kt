@@ -90,7 +90,7 @@ internal fun PhoneAssistantPanel(runtime: BellpullRuntime, foreground: Boolean, 
             val config = runtime.profileId?.let { VoiceSettings(context, it).read() } ?: VoiceConfiguration()
             if (config.transcribeViaServer) {
                 val connection = runtime.speechConnection()
-                ServerVoiceTranscriber(ProfileSpeechTransport(connection), allowLocalFallback = config.allowLocalTranscriptionFallback) {
+                ServerVoiceTranscriber(ProfileSpeechTransport(connection, inputModel = config.hostInput), allowLocalFallback = config.allowLocalTranscriptionFallback) {
                     runtime.speechLab.fallbackTranscriber()
                 }
             } else if (config.recognition == VoiceRecognition.LOCAL) runtime.speechLab.voiceTranscriber()

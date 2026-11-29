@@ -151,7 +151,7 @@ internal class LocalVoiceOutput(
         VoiceOutputEngine.KOKORO -> "Kokoro"
         VoiceOutputEngine.QWEN -> "Qwen"
         VoiceOutputEngine.SYSTEM -> "Local TTS" // Direct runtime fixtures only.
-        VoiceOutputEngine.SERVER_MOSS -> "Server speech"
+        VoiceOutputEngine.SERVER_MOSS -> config.hostModel?.label ?: "Server speech"
     }
     override fun prepare(onReady: (String) -> Unit, onError: (String) -> Unit) {
         stop(); failure = onError

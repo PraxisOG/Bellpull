@@ -9,7 +9,7 @@ import java.util.Locale
 
 @Composable
 internal fun VoiceOutputSettings(initial: VoiceConfiguration, lab: VoiceOutputLab, enabled: Boolean,
-    canSave: Boolean = true, beforeChange: () -> Unit = {}, onSave: (VoiceConfiguration) -> Unit) {
+    canSave: Boolean = true, beforeChange: () -> Unit = {}, connection: ServerConnection? = null, onSave: (VoiceConfiguration) -> Unit) {
     var output by remember(initial) { mutableStateOf(initial.output) }
     var rate by remember(initial) { mutableFloatStateOf(initial.rate) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -24,6 +24,7 @@ internal fun VoiceOutputSettings(initial: VoiceConfiguration, lab: VoiceOutputLa
     }
     Text("Playback speed: ${"%.2f".format(Locale.ROOT, rate)}×")
     if (output.engine == VoiceOutputEngine.SERVER_MOSS) {
+        HostSpeechPicker(connection, "tts", output.hostModel, editable) { output = output.copy(hostModel = it) }
         Text("The phone sends reply text to the Bellpull server over the existing profile connection. No model download or separate key is needed.",
             style = MaterialTheme.typography.bodySmall)
     }

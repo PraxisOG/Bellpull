@@ -30,6 +30,7 @@ internal class StreamingServerTranscriber(
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
         .pingInterval(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build(),
+    private val model: HostSpeechModel? = null,
 ) : StreamingVoiceTranscriber {
     private val result = CompletableFuture<String>()
     private val closed = AtomicBoolean()
@@ -43,7 +44,7 @@ internal class StreamingServerTranscriber(
     override fun begin(partial: (String) -> Unit) {
         check(!began && !closed.get())
         began = true
-        val request = Request.Builder().url(connection.profile.url.trimEnd('/') + "/api/bellpull/speech/stt/stream")
+        val request = Request.Builder().url(speechUrl(connection, "stt/stream", model))
             .header("Authorization", "Bearer ${connection.key}").build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             private var ready = false

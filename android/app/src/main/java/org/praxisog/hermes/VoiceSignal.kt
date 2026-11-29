@@ -60,9 +60,9 @@ internal class VoiceGate(private val silenceMs: Int = 1600, private val sampleRa
         manualRecording = false; manualSignal = false; lead.clear(); recording.reset()
     }
 }
-internal fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+internal fun wav(pcm: ByteArray, sampleRate: Int = 16000): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN).apply {
     put("RIFF".toByteArray()); putInt(36 + pcm.size); put("WAVEfmt ".toByteArray()); putInt(16)
-    putShort(1); putShort(1); putInt(16000); putInt(32000); putShort(2); putShort(16)
+    putShort(1); putShort(1); putInt(sampleRate); putInt(sampleRate * 2); putShort(2); putShort(16)
     put("data".toByteArray()); putInt(pcm.size); put(pcm)
 }.array()
 

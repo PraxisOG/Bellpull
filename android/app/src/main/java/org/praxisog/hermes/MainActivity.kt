@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
                     var voiceConfig by remember(savedVoiceSettings) { mutableStateOf(savedVoiceSettings?.read() ?: VoiceConfiguration()) }
                     val voiceChat = current?.openSessionId?.takeUnless { localSelected || isOffline }
                     var voiceRoute by remember(savedVoiceSettings, voiceChat) { mutableStateOf(savedVoiceSettings?.route(voiceChat) ?: ConversationVoiceRoute.PROFILE) }
+                    val speechConnection = remember(profiles.activeId, current) { profiles.speechConnection() }
                     val chatVoice = voiceRoute.applyTo(voiceConfig)
                     val chatVoiceChooser: (@Composable () -> Unit)? = if (voiceChat != null && savedVoiceSettings != null) ({
                         ConversationVoiceChooser(voiceRoute, runtime.voice == null) { choice ->
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
                             VoicePanel(runtime.voice, chatVoice, runtime.voiceStartError,
                                 { savedVoiceSettings!!.save(it); voiceConfig = savedVoiceSettings.read() }, ::requestVoice, { voiceOpen = false },
                                 onReturnToChat = { runtime.voice?.let { current?.openSession(it.sessionId) }; voiceOpen = false },
-                                speechLab = runtime.speechLab, outputLab = runtime.voiceOutputs, profileDefaults = voiceConfig, routeChooser = chatVoiceChooser)
+                                speechLab = runtime.speechLab, outputLab = runtime.voiceOutputs, profileDefaults = voiceConfig, routeChooser = chatVoiceChooser, connection = speechConnection)
                         }
                     }
                     pendingShare?.takeIf { showShare }?.let { incoming ->
@@ -267,8 +268,10 @@ class MainActivity : ComponentActivity() {
                             if (profile == null) androidx.compose.material3.Text("Select a server profile to configure voice conversations.")
                             else {
                                 chatVoiceChooser?.invoke()
-                                VoiceSettingsEditor(voiceConfig, runtime.voice == null,
-                                    { savedVoiceSettings!!.save(it); voiceConfig = savedVoiceSettings.read() }, runtime.speechLab)
+                                key(profile) {
+                                    VoiceSettingsEditor(voiceConfig, runtime.voice == null,
+                                        { savedVoiceSettings!!.save(it); voiceConfig = savedVoiceSettings.read() }, runtime.speechLab, speechConnection)
+                                }
                                 androidx.compose.material3.TextButton(onClick = ::toggleVoice) {
                                     androidx.compose.material3.Text(if (preferences.value.debuggingVoiceInterface) "Open voice conversation" else if (runtime.voice != null) "End voice" else "Start voice conversation")
                                 }
@@ -284,9 +287,11 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         voiceOutputSettings = {
-                            VoiceOutputSettings(voiceConfig, runtime.voiceOutputs, runtime.voice == null,
-                                canSave = savedVoiceSettings != null, beforeChange = { reader.stop() }) {
-                                savedVoiceSettings?.save(it); voiceConfig = savedVoiceSettings?.read() ?: it
+                            key(profiles.activeId) {
+                                VoiceOutputSettings(voiceConfig, runtime.voiceOutputs, runtime.voice == null,
+                                    canSave = savedVoiceSettings != null, beforeChange = { reader.stop() }, connection = speechConnection) {
+                                    savedVoiceSettings?.save(it); voiceConfig = savedVoiceSettings?.read() ?: it
+                                }
                             }
                         },
                         sessionSource = current?.sessionSource,

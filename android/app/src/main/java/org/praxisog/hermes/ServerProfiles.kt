@@ -47,6 +47,7 @@ internal class ServerProfiles(
         }
     }
 
+    fun speechConnection() = activeId?.let { secure?.connection(it) }
     fun showSettings() { settingsRevision++ }
     /** Cache-only: inspecting About never contacts other saved servers or changes accounts. */
     fun pluginVersions(): List<ServerPluginVersion> = profiles.map { profile ->

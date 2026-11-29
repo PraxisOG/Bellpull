@@ -13,6 +13,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ProfileSpeechTransportTest {
+    @Test fun namedModelsRequireTheHostToConfirmEachSelection() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val input = HostSpeechModel("source/stt/one", "One", "stt")
+        val output = HostSpeechModel("source/tts/two", "Two", "tts")
+        var confirmed: String? = null
+        server.createContext("/") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            confirmed?.let { exchange.responseHeaders.add("X-Bellpull-Speech-Model", it) }
+            val data = if (exchange.requestURI.path.endsWith("/stt")) {
+                """{"text":"heard"}""".toByteArray()
+            } else {
+                exchange.responseHeaders.add("Content-Type", "application/octet-stream")
+                byteArrayOf(0, 0)
+            }
+            exchange.sendResponseHeaders(200, data.size.toLong())
+            exchange.responseBody.use { it.write(data) }
+        }
+        server.start()
+        try {
+            val connection = ServerConnection(ServerProfile("fixture", "Fixture", "http://127.0.0.1:${server.address.port}"), "fixture")
+            ProfileSpeechTransport(connection, input, output).use { transport ->
+                val audio = wav(ByteArray(3200))
+                assertThrows(IllegalStateException::class.java) { transport.stt(audio) }
+                confirmed = input.id
+                assertEquals("heard", transport.stt(audio))
+                assertThrows(IllegalStateException::class.java) { transport.tts("hello") { false } }
+                confirmed = output.id
+                transport.tts("hello") { false }.use { assertArrayEquals(byteArrayOf(0, 0), it.readBytes()) }
+            }
+        } finally { server.stop(0) }
+    }
+
     @Test fun realHttpCarriesProfileAuthAndUnchanged16KhzMicrophoneWav() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val audio = wav(ByteArray(16000) { it.toByte() })

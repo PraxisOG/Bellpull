@@ -11,7 +11,7 @@ import java.security.MessageDigest
 
 internal enum class VoiceOutputEngine(val id: String, val label: String) {
     SYSTEM("system", "Default Android voice"), KOKORO("kokoro", "Kokoro 82M · on device"), QWEN("qwen", "Qwen3-TTS · on device"), MOSS("moss", "MOSS-TTS-Nano · on device"),
-    SERVER_MOSS("server-moss", "Server speech · Kokoro / MOSS");
+    SERVER_MOSS("server-moss", "Server speech");
     companion object {
         fun decode(id: String?): VoiceOutputEngine = when (id?.lowercase(java.util.Locale.ROOT)) {
             "kokoro" -> KOKORO
@@ -29,6 +29,7 @@ internal data class VoiceOutputConfiguration(
     val repetition: Float = 1.05f, val seed: Long = -1, val volume: Float = 1f,
     val pocketSteps: Int = 5, val pocketTemperature: Float = .7f, val pocketChunkFrames: Int = 15,
     val kokoroVoice: String = "af_heart",
+    val hostModel: HostSpeechModel? = null,
 ) {
     fun validated(): VoiceOutputConfiguration {
         require(kokoroVoice in KokoroModel.voices)

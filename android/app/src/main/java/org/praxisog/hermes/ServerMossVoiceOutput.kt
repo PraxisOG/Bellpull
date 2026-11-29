@@ -25,15 +25,16 @@ internal class ServerPcmInput(input: InputStream, val sampleRate: Int, private v
     override fun close() { try { super.close() } finally { finished() } }
 }
 
-internal class ProfileSpeechTransport(private val connection: ServerConnection) : ServerSpeechTransport {
+internal class ProfileSpeechTransport(private val connection: ServerConnection,
+    private val inputModel: HostSpeechModel? = null, private val outputModel: HostSpeechModel? = null) : ServerSpeechTransport {
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(125, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
     private val calls = mutableSetOf<Call>()
     @Volatile private var closed = false
-    private fun call(path: String, body: okhttp3.RequestBody, seconds: Long): Call {
-        val request = Request.Builder().url(connection.profile.url.trimEnd('/') + "/api/bellpull/speech/" + path)
-            .header("Authorization", "Bearer ${connection.key}").post(body).build()
+    private fun call(path: String, body: okhttp3.RequestBody?, seconds: Long, model: HostSpeechModel? = null): Call {
+        val request = Request.Builder().url(speechUrl(connection, path, model, stream = path == "tts"))
+            .header("Authorization", "Bearer ${connection.key}").apply { if (body != null) post(body) }.build()
         val call = client.newCall(request)
         call.timeout().timeout(seconds, TimeUnit.SECONDS)
         synchronized(calls) {
@@ -43,17 +44,35 @@ internal class ProfileSpeechTransport(private val connection: ServerConnection) 
         return call
     }
     private fun forget(call: Call) { synchronized(calls) { calls.remove(call) } }
+    fun catalog(): HostSpeechCatalog? {
+        val call = call("models", null, 12)
+        try {
+            return call.execute().use { response ->
+                if (response.code == 404) return@use null
+                check(response.isSuccessful) { "Speech catalog unavailable (HTTP ${response.code})." }
+                val source = response.body.source()
+                check(!source.request(1024 * 1024 + 1L)) { "Speech catalog too large." }
+                speechJson.decodeFromString<HostSpeechCatalog>(source.readUtf8())
+            }
+        } finally { forget(call) }
+    }
+    private fun checkModel(response: okhttp3.Response, model: HostSpeechModel?) {
+        check(model == null || response.header("X-Bellpull-Speech-Model") == model.id) {
+            "The server did not confirm the selected speech model. Refresh the model list in Settings."
+        }
+    }
     override fun tts(text: String, cancelled: () -> Boolean): InputStream {
-        require(text.length in 1..4000) { "Server speech phrases must contain 1..4000 characters." }
+        require(text.codePointCount(0, text.length) in 1..4000) { "Server speech phrases must contain 1..4000 characters." }
         val body = buildJsonObject { put("text", text); put("stream", true) }.toString()
-        val call = call("tts?stream=true", body.toRequestBody("application/json".toMediaType()), 125)
+        val call = call("tts", body.toRequestBody("application/json".toMediaType()), 125, outputModel)
         try {
             if (cancelled()) { call.cancel(); throw CancellationException("Server speech cancelled.") }
             val response = call.execute()
             if (!response.isSuccessful) {
                 val status = response.code; response.close()
-                error(speechHttpError("speech", status))
+                error(speechHttpError("speech", status, outputModel))
             }
+            try { checkModel(response, outputModel) } catch (e: IllegalStateException) { response.close(); throw e }
             val type = response.body.contentType()?.let { "${it.type}/${it.subtype}" }
             if (type !in setOf("application/octet-stream", "audio/pcm")) {
                 response.close()
@@ -70,12 +89,17 @@ internal class ProfileSpeechTransport(private val connection: ServerConnection) 
         } catch (error: Exception) { forget(call); throw error }
     }
     override fun stt(wav: ByteArray): String {
+        val model = inputModel ?: return transcribe(wav)
+        return hostSpeechRecordings(wav, model.capabilities).map(::transcribe).filter { it.isNotBlank() }.joinToString(" ")
+    }
+    private fun transcribe(wav: ByteArray): String {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("audio", "speech.wav", wav.toRequestBody("audio/wav".toMediaType())).build()
-        val call = call("stt", body, 65)
+        val call = call("stt", body, 65, inputModel)
         try {
             return call.execute().use { response ->
-                check(response.isSuccessful) { speechHttpError("transcription", response.code) }
+                check(response.isSuccessful) { speechHttpError("transcription", response.code, inputModel) }
+                checkModel(response, inputModel)
                 val source = response.body.source()
                 check(!source.request(1024 * 1024 + 1L)) { "Server transcription response is too large." }
                 val value = Json.parseToJsonElement(source.readUtf8()).jsonObject["text"]
@@ -94,10 +118,11 @@ internal class ProfileSpeechTransport(private val connection: ServerConnection) 
     }
 }
 
-private fun speechHttpError(operation: String, status: Int): String {
+private fun speechHttpError(operation: String, status: Int, model: HostSpeechModel?): String {
     val action = when (status) {
         401, 403 -> "Check this server profile's connection and API key."
-        404 -> "Update the Bellpull plugin on this server to enable speech routes."
+        404 -> if (model != null) "Refresh the model list in Settings and check your selection." else "Update the Bellpull plugin on this server to enable speech routes."
+        429 -> "The selected speech service is busy. Try again shortly."
         502, 503, 504 -> "Check the speech helper on your Bellpull server, then retry."
         else -> "Check the Bellpull speech helper, then retry."
     }
@@ -163,14 +188,20 @@ internal class ServerMossEngine(private val transport: ServerSpeechTransport,
         var first: Long? = null
         var frames = 0L
         try {
-            transport.tts(text, sink::isCancelled).use { input ->
-                val measuredSink = object : LocalTtsSink by sink {
-                    override fun onChunk(samples: FloatArray): Boolean {
-                        frames += samples.size
-                        return sink.onChunk(samples)
+            val measuredSink = object : LocalTtsSink by sink {
+                override fun onChunk(samples: FloatArray): Boolean {
+                    frames += samples.size
+                    return sink.onChunk(samples)
+                }
+            }
+            val limit = minOf(4000, config.hostModel?.capabilities?.characters ?: 4000)
+            for (phrase in hostSpeechPhrases(text, limit)) {
+                if (sink.isCancelled()) throw CancellationException("Server speech cancelled.")
+                transport.tts(phrase, sink::isCancelled).use { input ->
+                    decodeServerPcm(input, measuredSink, (input as? ServerPcmInput)?.sampleRate ?: 48000) {
+                        if (first == null) first = (System.nanoTime() - start) / 1_000_000
                     }
                 }
-                decodeServerPcm(input, measuredSink, (input as? ServerPcmInput)?.sampleRate ?: 48000) { first = (System.nanoTime() - start) / 1_000_000 }
             }
             return 0
         } finally { telemetry(ServerSpeechTiming(first, (System.nanoTime() - start) / 1_000_000, frames / 48000.0)) }
@@ -180,7 +211,7 @@ internal class ServerMossEngine(private val transport: ServerSpeechTransport,
 
 /** Reuse the bounded local PCM queue, callbacks and playback cancellation. */
 internal class ServerMossVoiceOutput(connection: ServerConnection, config: VoiceConfiguration,
-    private val transport: ServerSpeechTransport = ProfileSpeechTransport(connection),
+    private val transport: ServerSpeechTransport = ProfileSpeechTransport(connection, outputModel = config.output.hostModel),
     usage: Int = android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION) : VoiceOutput {
     private val voice = LocalVoiceOutput(LocalTtsRuntime({}) { ServerMossEngine(transport) }, config.output, config.rate,
         severe = { false }, player = { rate, volume -> voicePcmPlayer(VoiceOutputEngine.SERVER_MOSS, rate, volume, usage) },

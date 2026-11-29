@@ -94,8 +94,8 @@ android {
                 if (providers.gradleProperty("bellpullDeviceFixture").orNull == "true") "ON" else "OFF"
         } }
         targetSdk = 37
-        versionCode = 84
-        versionName = "0.20.34-experimental"
+        versionCode = 85
+        versionName = "0.20.35-experimental"
         if (providers.gradleProperty("bellpullCanvasFixture").orNull == "true") versionName = "0.20.13-canvas-preview"
         manifestPlaceholders["bellpullAppLabel"] = if (providers.gradleProperty("bellpullCanvasFixture").orNull == "true") "Bellpull Canvas" else "Bellpull"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

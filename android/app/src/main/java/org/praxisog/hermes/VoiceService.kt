@@ -135,11 +135,12 @@ class VoiceService : Service() {
                 if (draftOnly) null else runtime.voiceOutputs.output(config), AndroidVoiceCapture(scope), transcriber = {
                     if (config.transcribeViaServer) {
                         val connection = runtime.speechConnection()
-                        StreamingServerTranscriber(connection,
-                            ServerVoiceTranscriber(ProfileSpeechTransport(connection),
-                                allowLocalFallback = config.allowLocalTranscriptionFallback) {
-                                runtime.speechLab.fallbackTranscriber()
-                            }, local = if (config.allowLocalTranscriptionFallback) ({ runtime.speechLab.fallbackTranscriber() }) else null)
+                        val batch = ServerVoiceTranscriber(ProfileSpeechTransport(connection, inputModel = config.hostInput),
+                            allowLocalFallback = config.allowLocalTranscriptionFallback) { runtime.speechLab.fallbackTranscriber() }
+                        val limits = config.hostInput?.capabilities
+                        if (limits?.streaming == false || limits?.seconds != null || (limits?.rate ?: 16000) != 16000) batch
+                        else StreamingServerTranscriber(connection, batch, model = config.hostInput,
+                            local = if (config.allowLocalTranscriptionFallback) ({ runtime.speechLab.fallbackTranscriber() }) else null)
                     }
                     else if (config.recognition == VoiceRecognition.LOCAL) runtime.speechLab.voiceTranscriber()
                     else HttpVoiceTranscriber(config)

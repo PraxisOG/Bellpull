@@ -1,3 +1,18 @@
+## Host speech models in Android 0.20.35
+
+Each Bellpull server profile has its own transcription and synthesis choices.
+
+1. Open **Settings → Voice input**, enable **Transcribe on server**, choose a
+   **Transcription model**, and tap **Save voice settings**.
+2. Open **Settings → Voice output**, choose **Server speech**, select a
+   **Synthesis model**, and tap **Save voice output**. Use **Preview** to hear it.
+
+The lists come from the profile's Bellpull speech catalog. Tap **Refresh** after
+changing workers on the host. **Server default** uses the existing speech route
+and works with older plugins. On a host that advertises Granite and Supertonic,
+you can select Granite for input and Supertonic for output. The host controls
+worker placement, including which GPU each model uses.
+
 ## 0.5.5 launch repair — October 12
 
 ## Current: Kokoro 82M, Android 0.14.6
