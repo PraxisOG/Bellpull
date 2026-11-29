@@ -299,6 +299,7 @@ def wire(app, adapter):
                 "bellpull_offline": offline_ready,
                 "bellpull_voice_titles": titles_ready,
                 "bellpull_speech": True,
+                "bellpull_speech_catalog": True,
                 "bellpull_routines": json_routes_ready and planning.cron_ready(),
                 "bellpull_artifact_lifecycle": files_ready},
             "note": "" if host_ready or attachments_ready else ("Model controls use native Hermes request options. Chat attachments are unavailable on this host."

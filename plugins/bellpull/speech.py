@@ -6,6 +6,9 @@ import os
 import aiohttp
 from aiohttp import web
 
+from .speech_audio import audio_api, read_audio
+from .speech_catalog import SpeechCatalog
+
 TTS_LIMIT = 8 * 1024
 STT_LIMIT = 32 * 1024 * 1024
 
@@ -21,6 +24,7 @@ class SpeechProxy:
         self.headers = {"Authorization": "Bearer " + key} if key else {}
         self.session = None
         self.loop = None
+        self.catalog = SpeechCatalog(self)
         self.tts_timeout = 120
         self.stt_timeout = 60
 
@@ -31,7 +35,7 @@ class SpeechProxy:
         async def no_redirect(session, context, params):
             raise aiohttp.ClientConnectionError("Speech helper redirects are disabled")
         trace.on_request_redirect.append(no_redirect)
-        self.session = aiohttp.ClientSession(headers=self.headers, auto_decompress=False, trace_configs=[trace])
+        self.session = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False, trace_configs=[trace])
 
     def stop(self):
         session = self.session
@@ -57,6 +61,33 @@ class SpeechProxy:
     async def health(self, request):
         return await self.proxy(request, "health", timeout=10)
 
+    async def models(self, request):
+        try:
+            models, unavailable = await self.catalog.snapshot()
+        except (OSError, ValueError):
+            return error(503, "Invalid host speech catalog configuration")
+        return web.json_response({"models":[m.public() for m in models.values()],
+                                  "unavailable_sources":unavailable}, headers={"Cache-Control":"no-store"})
+
+    async def select(self, request, role):
+        if "model" not in request.query:
+            return None
+        try:
+            models, unavailable = await self.catalog.snapshot()
+        except (OSError, ValueError):
+            raise web.HTTPServiceUnavailable(text="Invalid host speech catalog configuration")
+        key = request.query["model"]
+        model = models.get(key)
+        if model is None:
+            if key.partition("/")[0] in unavailable:
+                raise web.HTTPServiceUnavailable(text="Selected speech provider unavailable")
+            raise web.HTTPNotFound(text="Unknown speech model")
+        if model.role != role:
+            raise web.HTTPBadRequest(text="Selected speech model does not support this role")
+        if not model.ready:
+            raise web.HTTPServiceUnavailable(text="Selected speech model unavailable")
+        return model
+
     async def tts(self, request):
         try:
             body = json.loads(await self.body(request, TTS_LIMIT))
@@ -68,17 +99,39 @@ class SpeechProxy:
             return error(400, "Invalid voice or stream option")
         if request.query.get("stream") == "true":
             body["stream"] = True
+        model = await self.select(request, "tts")
+        if model and model.endpoint:
+            maximum = model.capabilities.get("max_text_chars", 4000)
+            if len(body["text"]) > maximum:
+                return error(400, f"This model accepts at most {maximum} characters")
+            payload = {"model":model.upstream_model, "input":body["text"], "response_format":"wav"}
+            voice = body.get("voice") or model.default_voice
+            if voice:
+                if "voices" in model.capabilities and voice not in model.capabilities["voices"]:
+                    return error(400, "Unknown voice for the selected model")
+                payload["voice"] = voice
+            return await audio_api(self.session, model, self.tts_timeout, playback=body.get("stream", False), json=payload)
         return await self.proxy(request, "tts", timeout=self.tts_timeout, json=body)
 
     async def stt(self, request):
         # Keep the original multipart boundary and bytes; bound the complete envelope.
         if request.content_type != "multipart/form-data":
             return error(400, "Expected multipart audio field")
+        model = await self.select(request, "stt")
+        if model and model.endpoint:
+            try:
+                audio = await read_audio(request, STT_LIMIT, model)
+            except (ValueError, EOFError, AssertionError) as exc:
+                return error(400, str(exc))
+            return await audio_api(self.session, model, self.stt_timeout, data=audio)
         body = await self.body(request, STT_LIMIT)
         return await self.proxy(request, "stt", timeout=self.stt_timeout, data=body,
             headers={"Content-Type": request.headers["Content-Type"]})
 
     async def stt_stream(self, request):
+        model = await self.select(request, "stt")
+        if model and (model.endpoint or model.capabilities.get("streaming") is False):
+            return error(501, "Use batch transcription for this model")
         upstream = None
         downstream = web.WebSocketResponse(max_msg_size=64 * 1024, heartbeat=10)
         tasks = []
@@ -86,7 +139,7 @@ class SpeechProxy:
             # Authenticate/open upstream before upgrading: old helpers produce an
             # ordinary 404, which lets the phone deliberately use the batch route.
             upstream = await asyncio.wait_for(self.session.ws_connect(self.url + "/stt/stream",
-                heartbeat=10, max_msg_size=64 * 1024, receive_timeout=30), 10)
+                headers=self.headers, heartbeat=10, max_msg_size=64 * 1024, receive_timeout=30), 10)
             await downstream.prepare(request)
 
             async def upload():
@@ -137,12 +190,15 @@ class SpeechProxy:
 
     async def proxy(self, request, endpoint, timeout, **kwargs):
         response = None
+        kwargs["headers"] = {**self.headers, **kwargs.get("headers", {})}
         try:
             async with self.session.request(request.method, self.url + "/" + endpoint,
                     timeout=aiohttp.ClientTimeout(total=timeout), allow_redirects=False, **kwargs) as upstream:
                 headers = {key: upstream.headers[key] for key in
                     ("Content-Type", "Content-Encoding", "X-Audio-Seconds", "X-Took-Ms", "X-Audio-Sample-Rate",
                      "X-Audio-Channels", "X-Audio-Format", "X-Speech-Engine", "Retry-After") if key in upstream.headers}
+                if endpoint in ("stt", "tts") and "model" in request.query:
+                    headers["X-Bellpull-Speech-Model"] = request.query["model"]
                 if endpoint == "health" and 200 <= upstream.status < 300:
                     payload = await upstream.json()
                     payload["proxy"] = True
@@ -167,7 +223,8 @@ class SpeechProxy:
                 "Speech helper timed out" if isinstance(exc, asyncio.TimeoutError) else "Speech helper unavailable")
 
     def routes(self):
-        return [("GET", "/api/bellpull/speech/health", self.health),
+        return [("GET", "/api/bellpull/speech/models", self.models),
+                ("GET", "/api/bellpull/speech/health", self.health),
                 ("POST", "/api/bellpull/speech/tts", self.tts),
                 ("POST", "/api/bellpull/speech/stt", self.stt),
                 ("GET", "/api/bellpull/speech/stt/stream", self.stt_stream)]

@@ -266,9 +266,29 @@ route forms are registered. No speech-service URL or second key is needed on the
 
 | Method | Route | Request | Successful response |
 |---|---|---|---|
+| GET | `/api/bellpull/speech/models` | Profile bearer | JSON containing `models` and `unavailable_sources` |
 | GET | `/api/bellpull/speech/health` | None | JSON `{ok, tts, stt, tts_loaded, stt_loaded, proxy:true}`; helper latency probe fields may also be present |
 | POST | `/api/bellpull/speech/tts` | JSON `{text, voice?, stream?}`; text 1..4000 characters; JSON envelope at most 8 KiB | `audio/wav`; `stream:true` returns chunked signed 16-bit little-endian **mono** PCM, with its sample rate declared in headers |
 | POST | `/api/bellpull/speech/stt` | Multipart field `audio` (captured WAV); entire multipart envelope at most 32 MiB | JSON `{text, language, seconds, took_ms}` |
+
+**Host speech selection.** Check the `bellpull_speech_catalog` capability. Read `GET /api/bellpull/speech/models` through the profile connection and pick a ready row with the required `role` (`stt` or `tts`). Send its opaque `id` as the URL-encoded `model` query parameter on the existing speech route. Store IDs per profile and per role. A request without an ID uses the configured legacy helper.
+
+Each row includes `id`, `label`, `role`, `ready` and `capabilities`. The latter can declare `streaming` (null means unknown), `max_audio_seconds`, `input_sample_rate_hz`, `max_text_chars` and `voices`. For a batch recognizer, POST the captured mono PCM16 WAV as the multipart field `audio`. A successful transcription contains `text`. For a batch synthesizer, POST `{"text":"Hello","stream":true}` to receive playback-compatible mono PCM with rate headers once the phrase is ready. Omit `stream` to receive a WAV. Respect the advertised limits for each request. Busy providers can return HTTP 429. An unavailable selection returns HTTP 503. Selecting a batch model on the STT WebSocket route returns HTTP 501 so the client can use the batch route with the same ID.
+
+**Host registration.** The profile owner can create `$HERMES_HOME/bellpull/speech.json`. The catalog reads the helper's authenticated health response. Set `steward` to true to add workers from the local `moe-steward workshop speech` command. Other servers exposing OpenAI-compatible audio routes can be registered directly. In this example the key comes from the gateway environment and the base URL includes the API prefix.
+
+```json
+{
+  "steward": true,
+  "models": [
+    {"id":"office-voice","label":"Office voice","role":"tts","model":"voice-v2",
+     "base_url":"http://127.0.0.1:8900/v1","key_env":"OFFICE_SPEECH_KEY",
+     "default_voice":"narrator","voices":["narrator"],"max_text_chars":500}
+  ]
+}
+```
+
+Registered models are checked against their server's `/models` response. For a server without that listing, supply its `health_url` returning HTTP 200 when available. A registered transcription server must accept the multipart fields `file` and `model`. A registered synthesis server must accept `input`, `model`, and `response_format: wav` and return PCM16 WAV. The batch adapter accepts mono or stereo WAV and provides phone-compatible PCM for playback. Each provider receives only its own configured credentials. Local addresses and keys stay on the host. Catalog entries refresh after two seconds. For an older helper that omits streaming flags, the operator can declare them using `"helper_streaming":{"stt":false,"tts":true}`.
 
 `?stream=true` on TTS is also accepted and sets the helper JSON `stream:true`.
 `X-Audio-Seconds` and `X-Took-Ms` pass through when supplied. Helper non-2xx
