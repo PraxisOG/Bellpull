@@ -66,7 +66,8 @@ class HostSpeechDeviceTest {
         assertTrue(text, text.contains("bicycle", ignoreCase = true))
         val hermes = HermesClient(connection.profile.url, { connection.key }, memoryScopeKey = "bellpull-speech-fixture")
         val reply = try {
-            val session = checkNotNull(hermes.createSession("Bellpull Android speech check").valueOrNull())
+            val title = "Bellpull Android speech check " + UUID.randomUUID().toString().take(8)
+            val session = checkNotNull(hermes.createSession(title).valueOrNull())
             val admission = checkNotNull(hermes.submitRun(session.id,
                 "Repeat this sentence as a brief voice reply: $text", UUID.randomUUID().toString()).valueOrNull())
             val until = SystemClock.elapsedRealtime() + 120000
